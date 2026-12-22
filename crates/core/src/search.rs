@@ -52,6 +52,8 @@ pub enum CorrectionKind {
     Library,
     /// No network: the library and downloads only.
     Offline,
+    /// The network is up but YouTube did not answer (an error, a bot check): library and downloads only.
+    Unreachable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -939,13 +941,18 @@ async fn overview_rows(
     Ok(ov)
 }
 
+/// The line over a library-only answer. `network_down` = Offline Mode, or the OS reports no network.
+fn local_correction(q: &str, _network_down: bool) -> Correction {
+    Correction { kind: CorrectionKind::Offline, query: q.to_owned(), original: q.to_owned() }
+}
+
 /// No network: the library and the downloads, fuzzy-matched; "Try these" from them otherwise.
 async fn offline_overview(state: &Arc<AppState>, q: &str) -> SearchOverview {
     let pool = local_pool(state);
     let (songs, cards) = local_matches(&pool, q);
     let mut ov = SearchOverview {
         query: q.to_owned(),
-        correction: Some(Correction { kind: CorrectionKind::Offline, query: q.to_owned(), original: q.to_owned() }),
+        correction: Some(local_correction(q, crate::downloads::offline())),
         songs,
         ..Default::default()
     };
@@ -1034,7 +1041,7 @@ async fn offline_page(state: &Arc<AppState>, q: &str, filter: String, f: SearchF
     let mut page = SearchPage {
         filter,
         query: q.to_owned(),
-        correction: Some(Correction { kind: CorrectionKind::Offline, query: q.to_owned(), original: q.to_owned() }),
+        correction: Some(local_correction(q, crate::downloads::offline())),
         ..Default::default()
     };
     match f {
@@ -1144,6 +1151,13 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
     use std::sync::Mutex;
+
+    #[test]
+    fn a_failed_request_on_a_working_network_is_not_called_offline() {
+        // Report f32dcc80: data on, YouTube answered with an error / bot check -> "You're offline".
+        assert_eq!(local_correction("q", true).kind, CorrectionKind::Offline);
+        assert_eq!(local_correction("q", false).kind, CorrectionKind::Unreachable);
+    }
 
     fn song(id: &str, title: &str, artists: &str) -> SongItem {
         serde_json::from_value(serde_json::json!({ "video_id": id, "title": title, "artists": artists })).unwrap()
