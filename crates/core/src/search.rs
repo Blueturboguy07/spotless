@@ -942,8 +942,11 @@ async fn overview_rows(
 }
 
 /// The line over a library-only answer. `network_down` = Offline Mode, or the OS reports no network.
-fn local_correction(q: &str, _network_down: bool) -> Correction {
-    Correction { kind: CorrectionKind::Offline, query: q.to_owned(), original: q.to_owned() }
+/// Without a network that is "offline"; with one, YouTube itself failed (an error, a bot check),
+/// and saying "offline" then sends people to check a connection that works.
+fn local_correction(q: &str, network_down: bool) -> Correction {
+    let kind = if network_down { CorrectionKind::Offline } else { CorrectionKind::Unreachable };
+    Correction { kind, query: q.to_owned(), original: q.to_owned() }
 }
 
 /// No network: the library and the downloads, fuzzy-matched; "Try these" from them otherwise.
