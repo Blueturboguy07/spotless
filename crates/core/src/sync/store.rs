@@ -717,8 +717,12 @@ pub fn ops_since(
     Ok((ops, if more { last } else { upto.max(after) }, more))
 }
 
-/// Tables rewritten every few seconds while something plays: the resume position and the seconds heard.
-pub const PLAYBACK: &[&str] = &["podcast_progress", "episode_listens", "listens"];
+/// What changes by itself while something plays: the resume position and seconds heard (every few
+/// seconds), the history and "recently played" (every song). Not something anyone waits for.
+pub const PLAYBACK: &[&str] = &[
+    "podcast_progress", "episode_listens", "listens", "listen_songs", "lib_played", "polish_listen_contexts",
+    "smart_events", "smart_private_listens",
+];
 
 /// This device changed something after `after` that isn't just playback progress.
 pub fn changed_beyond_playback(conn: &Connection, after: i64) -> bool {

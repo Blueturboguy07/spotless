@@ -147,11 +147,11 @@ device left deletes the mailbox.
 
 - A local change is noticed within 1 s (the loop compares `sync_field`'s head), pushed after 1 s of quiet
   (debounce), LAN and relay.
-- Playback progress alone (`store::PLAYBACK`: resume position, seconds heard) goes to the relay at most once a
+- What playing changes by itself (`store::PLAYBACK`: resume position, seconds heard, history) goes to the relay at most once a
   minute, as one message with the newest value; on pause, `sync_now` and coming to the front it goes at once. The
   LAN is not limited.
 - In front: LAN exchange every 3 s. Coming to the front syncs at once; after that the relay poll runs every
-  30 s for five minutes, then every 60 s. While another device is in use too (it sent something since the last poll)
+  30 s for five minutes, then every 60 s. While another device is in use too (it sent something since the last poll, other than what playing changes)
   it runs every 5 s for a minute after each message and every 20 s until five minutes. In the background (`sync_set_active(false)`): relay every
   60 s, no LAN polling. iOS suspends the app in the background anyway, so the phone syncs on foreground
   (`sync_set_active(true)` kicks an immediate round) and on change; the Mac, which stays running, carries the rest.

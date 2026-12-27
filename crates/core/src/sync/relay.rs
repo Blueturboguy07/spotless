@@ -220,12 +220,15 @@ async fn pull(engine: &Arc<Engine>, mb: &Mailbox) -> Result<(), String> {
             if item.from == me {
                 continue;
             }
-            engine.relay_news();
             let Some(msg) = key.open(&aad(&g, &item.from), &item.sealed).and_then(|b| serde_json::from_slice::<Msg>(&b).ok())
             else {
                 tracing::warn!("sync: a relay message failed to open; skipped");
                 continue;
             };
+            // A device that only plays sends something every minute: that is no reason to poll fast.
+            if msg.kind != "ops" || msg.ops.iter().any(|o| !store::PLAYBACK.contains(&o.e.as_str())) {
+                engine.relay_news();
+            }
             match msg.kind.as_str() {
                 "leave" => {
                     engine.peer_left(&item.from);

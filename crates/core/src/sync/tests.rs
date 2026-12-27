@@ -728,6 +728,14 @@ async fn relay_polls_slow_down_while_nothing_arrives() {
     assert_eq!(liked(&a).len(), 3);
     assert_eq!(every(&a), 5);
 
+    // Another device that is only playing doesn't: its progress arrives, the polls stay slow.
+    quiet(&a, 3600, None);
+    sql(&b, "INSERT INTO listens(video_id, played_at, secs) VALUES('v', 1000, 10)");
+    b.sync_round(true).await;
+    a.sync_round(true).await;
+    assert_eq!(one::<i64>(&a, "SELECT secs FROM listens"), Some(10));
+    assert_eq!(every(&a), 60);
+
     // Background is always 60 s; only really coming back counts as opening.
     a.set_active(false);
     assert_eq!(every(&a), 60);
@@ -737,6 +745,13 @@ async fn relay_polls_slow_down_while_nothing_arrives() {
     quiet(&a, 3600, None);
     a.set_active(true);
     assert_eq!(every(&a), 60);
+}
+
+#[test]
+fn playback_names_synced_tables() {
+    for t in store::PLAYBACK {
+        assert!(store::SPECS.iter().any(|s| s.table == *t), "{t}");
+    }
 }
 
 #[tokio::test]
