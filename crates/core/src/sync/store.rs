@@ -717,6 +717,20 @@ pub fn ops_since(
     Ok((ops, if more { last } else { upto.max(after) }, more))
 }
 
+/// Tables rewritten every few seconds while something plays: the resume position and the seconds heard.
+pub const PLAYBACK: &[&str] = &["podcast_progress", "episode_listens", "listens"];
+
+/// This device changed something after `after` that isn't just playback progress.
+pub fn changed_beyond_playback(conn: &Connection, after: i64) -> bool {
+    let list = PLAYBACK.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(",");
+    conn.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM sync_field WHERE seq > ?1 AND dev = ?2 AND entity NOT IN ({list}))"),
+        params![after, device_id(conn)],
+        |r| r.get(0),
+    )
+    .unwrap_or(true)
+}
+
 /// Every field, whoever wrote it (a peer that lost its history asks for this).
 pub fn all_ops(conn: &Connection) -> rusqlite::Result<Vec<Op>> {
     Ok(ops_since(conn, 0, i64::MAX, None, None, usize::MAX / 2)?.0)
