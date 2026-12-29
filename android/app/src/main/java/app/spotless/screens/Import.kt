@@ -113,6 +113,7 @@ import app.spotless.design.ArtImage
 import app.spotless.design.Button
 import app.spotless.design.ButtonRole
 import app.spotless.design.Capsule
+import app.spotless.design.Color
 import app.spotless.design.ConfirmationDialog
 import app.spotless.design.Detent
 import app.spotless.design.DialogButton
@@ -217,6 +218,13 @@ class ImportFlow {
         step = Step.welcome; live = true; link = ""; preview = null; picked = emptySet(); snapshot = null; error = null; busy = false; creating = false
         tiers = emptyMap(); rowsLoading = false; settled = emptyMap(); choosing = null; autoCreate = false; autoCheck = false; cancelling = false
         guide = false; lastPhase = null
+    }
+
+    /// `reset`, but an import that isn't over keeps its bar.
+    fun restart() {
+        val s = if (stage != null) snapshot else null
+        reset()
+        snapshot = s
     }
 
     /// How far the matching (or the writing) is, 0...1.
@@ -355,6 +363,8 @@ class ImportFlow {
         lastPhase = s.phase
         snapshot = s
         if (!changed || app.importOpen) return
+        // Over while closed: Open shows how it ended, every other way in starts afresh.
+        if (stage == null) { reset(); snapshot = s; lastPhase = s.phase }
         val open: () -> Unit = { app.scope.launch { resume(app) } }
         when (s.phase) {
             "review" -> app.showToast("Your Spotify import is ready.", action = "Open", run = open)
@@ -378,7 +388,7 @@ class ImportFlow {
 
     /// `encore://import?step=link|export|preview|progress|review|done&link=…` (screenshots, tests).
     fun handle(params: Map<String, String>, app: AppModel) {
-        reset()
+        restart()
         // encore://import?file=<path>[&step=progress|review|check|done]: the Files-picker path with a known
         // file (emulator end-to-end with a synthetic export; also "Open in Spotless" from Files).
         val f = params["file"]
@@ -529,7 +539,7 @@ fun ImportOnboarding() {
             app.router.paths = app.router.paths + (Tab.library to emptyList())
             app.scope.launch { app.library.refresh() }
         }
-        app.scope.launch { delay(600); flow.reset() }
+        app.scope.launch { delay(600); flow.restart() }
     }
 
     // Android Back follows the back arrow where there is one (elsewhere the cover's own Back closes it).

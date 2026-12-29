@@ -159,7 +159,13 @@ final class ImportReviewTests: SnapshotCase {
         XCTAssertTrue(app.importOpen)
         XCTAssertEqual(f.step, .review)
 
-        // Over while hidden: a message, and no bar.
+        // A Spotify link opened meanwhile doesn't lose the import that waits.
+        f.handle(["step": "link"], app: app)
+        XCTAssertEqual(f.stage, .ready)
+        await f.resume(app)
+        XCTAssertEqual(f.step, .review)
+
+        // Over while hidden: a message, no bar, and the next opening isn't about this one.
         app.importOpen = false
         guard var s = f.snapshot else { return XCTFail("no import snapshot") }
         s.phase = "done"
@@ -167,6 +173,9 @@ final class ImportReviewTests: SnapshotCase {
         XCTAssertNil(f.stage)
         XCTAssertEqual(app.toast?.text, "Your Spotify playlists are in your library.")
         XCTAssertEqual(chromeHeight(app), plain)
+        XCTAssertEqual(f.step, .welcome)
+        await f.resume(app)
+        XCTAssertEqual(f.step, .done, "the message's Open")
     }
 
     func testBarText() {

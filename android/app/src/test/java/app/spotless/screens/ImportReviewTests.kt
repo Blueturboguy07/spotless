@@ -233,12 +233,21 @@ class ImportReviewTests : MainTest() {
         assertTrue(app.importOpen)
         assertEquals(ImportFlow.Step.review, f.step)
 
-        // Over while hidden: a message, and no bar.
+        // A Spotify link opened meanwhile doesn't lose the import that waits.
+        f.handle(mapOf("step" to "link"), app)
+        assertEquals(ImportFlow.Stage.ready, f.stage)
+        f.resume(app)
+        assertEquals(ImportFlow.Step.review, f.step)
+
+        // Over while hidden: a message, no bar, and the next opening isn't about this one.
         app.importOpen = false
         app.apply(CoreEvent.ImportProgress(f.snapshot!!.copy(phase = "done")))
         assertNull(f.stage)
         assertEquals("Your Spotify playlists are in your library.", app.toast?.text)
         assertEquals(plain, chromeHeight(app))
+        assertEquals(ImportFlow.Step.welcome, f.step)
+        f.resume(app)
+        assertEquals("the message's Open", ImportFlow.Step.done, f.step)
     }
 
     @Test fun testBarText() {

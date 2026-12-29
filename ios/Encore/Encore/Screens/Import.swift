@@ -74,6 +74,13 @@ final class ImportFlow {
         guide = false; lastPhase = nil
     }
 
+    /// `reset`, but an import that isn't over keeps its bar.
+    func restart() {
+        let s = stage == nil ? nil : snapshot
+        reset()
+        snapshot = s
+    }
+
     /// How far the matching (or the writing) is, 0...1.
     var fraction: Double {
         guard let s = snapshot else { return 0 }
@@ -190,6 +197,8 @@ final class ImportFlow {
         lastPhase = s.phase
         snapshot = s
         guard changed, !app.importOpen else { return }
+        // Over while closed: Open shows how it ended, every other way in starts afresh.
+        if stage == nil { reset(); snapshot = s; lastPhase = s.phase }
         let open: @MainActor () -> Void = { [weak app] in
             guard let app else { return }
             Task { await self.resume(app) }
@@ -217,7 +226,7 @@ final class ImportFlow {
 
     /// `encore://import?step=link|export|preview|progress|review|done&link=…` (screenshots, tests).
     func handle(_ params: [String: String], app: AppModel) {
-        reset()
+        restart()
         // encore://import?file=<path>[&step=progress|review|check|done]: the Files-picker path with a known
         // file (simulator end-to-end with a synthetic export; also "Open in Spotless" from Files).
         if let f = params["file"] {
@@ -412,7 +421,7 @@ struct ImportOnboarding: View {
             app.router.paths[.library] = []
             Task { await app.library.refresh() }
         }
-        Task { try? await Task.sleep(nanoseconds: 600_000_000); flow.reset() }
+        Task { try? await Task.sleep(nanoseconds: 600_000_000); flow.restart() }
     }
 }
 
