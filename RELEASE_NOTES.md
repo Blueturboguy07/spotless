@@ -1,3 +1,13 @@
+## Spotless 1.0.12
+
+Mac, iPhone, Android, Windows and Linux:
+
+- Importing from Spotify starts right away again. Since 1.0.11, where YouTube asks "confirm you're not a bot", Spotless could put the import off for an hour each time it was opened, before you had played anything.
+
+Mac, Windows and Linux:
+
+- The "Playback isn't working right now. A Spotless update may fix it" banner no longer shows when YouTube only wants you to sign in, which an update can't change. The song you play says so instead.
+
 ## Spotless 1.0.11
 
 Mac, iPhone, Android, Windows and Linux:
