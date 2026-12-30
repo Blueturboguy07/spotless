@@ -17,3 +17,4 @@ double spike_live_position(void);
 char *spike_live_ao(void);
 void spike_live_stop(void);
 void spike_string_free(char *s);
+void spike_fade(const char *dir);

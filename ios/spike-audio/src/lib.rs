@@ -4,6 +4,8 @@
 //!
 //! C surface: `include/spike_audio.h`.
 
+pub mod fade;
+
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};

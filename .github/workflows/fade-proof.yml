@@ -1,0 +1,76 @@
+# Temporary, on ci/fade-proof only: does the crossfade stop the next song, and where?
+name: fade-proof
+on:
+  push:
+    branches: [ci/fade-proof]
+permissions:
+  contents: read
+concurrency:
+  group: fade-proof
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-apple-ios-sim }
+      - uses: Swatinem/rust-cache@v2
+        with: { shared-key: fade-proof, workspaces: "ios/spike-audio", cache-on-failure: true }
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/encore-cache
+          key: libmpv-iina-arm64-${{ hashFiles('scripts/macos/fetch-libmpv.sh') }}
+      - name: Sound device
+        run: |
+          system_profiler SPAudioDataType | head -40
+          brew install --cask blackhole-2ch 2>&1 | tail -3 || true
+          sudo killall coreaudiod || true; sleep 3
+          system_profiler SPAudioDataType | head -40
+      - name: Test files over HTTP
+        run: |
+          mkdir -p "$RUNNER_TEMP/www"; cd "$RUNNER_TEMP/www"
+          python3 - <<'PY'
+          import math, struct, wave
+          for n, hz in (("a", 440), ("b", 660)):
+              w = wave.open(n + ".wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+              w.writeframes(b"".join(struct.pack("<hh", *(2 * [int(6000 * math.sin(math.tau * hz * i / 48000))])) for i in range(48000 * 40))); w.close()
+          PY
+          nohup python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 &
+      - name: iPhone simulator
+        run: |
+          set -uo pipefail
+          brew list xcodegen >/dev/null 2>&1 || brew install -q xcodegen
+          cd ios/SpikeAudio; xcodegen generate -q
+          rt=$(xcrun simctl list runtimes available -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if '.iOS-' in x['identifier']]; print(sorted(r,key=lambda x:[int(v) for v in x['version'].split('.')])[-1]['identifier'])")
+          id=$(xcrun simctl create fade com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$rt"); echo "$rt $id"
+          xcodebuild -project SpikeAudio.xcodeproj -scheme SpikeAudio -destination "id=$id" -derivedDataPath build build > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error|warning: unre" "$RUNNER_TEMP/build.log" | head -40; tail -20 "$RUNNER_TEMP/build.log"; exit 1; }
+          app=$(find build/Build/Products -maxdepth 2 -name SpikeAudio.app | head -1)
+          xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b >/dev/null
+          xcrun simctl install "$id" "$app"
+          export SIMCTL_CHILD_FADE_URL=http://127.0.0.1:8099
+          go() { # <log> <seconds>: until FADE_DONE
+            xcrun simctl launch --console-pty --terminate-running-process "$id" app.encore.ios.spike > "$1" 2>&1 &
+            for _ in $(seq "$2"); do grep -q FADE_DONE "$1" && break; [ -n "${BG:-}" ] && [ "$_" = 6 ] && xcrun simctl launch "$id" com.apple.Preferences >/dev/null; sleep 1; done
+            xcrun simctl terminate "$id" app.encore.ios.spike 2>/dev/null || true
+            grep -aE "FADE_|panicked" "$1" || tail -20 "$1"
+          }
+          mkdir -p "$RUNNER_TEMP/out"
+          for g in 0 1; do
+            echo "== guard $g"
+            SIMCTL_CHILD_FADE_GUARD=$g SIMCTL_CHILD_FADE_PLAIN=1 go "$RUNNER_TEMP/out/sim-$g.log" 420
+            echo "== guard $g, app in the background"
+            BG=1 SIMCTL_CHILD_FADE_GUARD=$g SIMCTL_CHILD_FADE_ONLY=natural-4s SIMCTL_CHILD_FADE_LEAD=15 go "$RUNNER_TEMP/out/bg-$g.log" 90
+          done
+      - name: The same cases on the Mac (desktop)
+        if: always()
+        env: { ENCORE_CACHE: "${{ runner.temp }}/encore-cache" }
+        run: |
+          L="$(scripts/macos/fetch-libmpv.sh --arch arm64 | tail -1)"; export LIBRARY_PATH="$L" DYLD_FALLBACK_LIBRARY_PATH="$L"
+          cd ios/spike-audio && cargo build --example fade 2>&1 | tail -3
+          FADE_URL=http://127.0.0.1:8099 ./target/debug/examples/fade "$RUNNER_TEMP/fade" 2>&1 | grep -a FADE_
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: fade-logs, path: "${{ runner.temp }}/out/", retention-days: 3 }

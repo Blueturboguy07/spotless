@@ -1,122 +1,69 @@
 import AVFoundation
 import SwiftUI
 import UIKit
-import os
 
-/// iOS spike S1 (audio). On launch: self-tests (ao=pcm to files), then continuous playback on a
-/// real output for the background check. Driven by environment variables so the simulator run
-/// needs no taps (pass them as SIMCTL_CHILD_<name> to `xcrun simctl launch`):
-///   SPIKE_URL     googlevideo URL for the stream test and live playback (else the WAV loops)
-///   SPIKE_AO      live output, default "audiounit"; "null" for a timed null output
-///   SPIKE_VOLUME  live mpv volume 0-100, default 0 (silent: no speakers needed)
-///   SPIKE_SKIP_SELFTEST=1
-let log = Logger(subsystem: "app.encore.ios.spike", category: "audio")
+// Temporary (branch ci/fade-proof, never merged): host for spike-audio/src/fade.rs.
+func emit(_ line: String) { print(line); fflush(stdout) }
 
-func emit(_ line: String) {
-    print(line)
-    fflush(stdout)
-    log.notice("\(line, privacy: .public)")
+/// The repair as it stands in PlaybackBridge.swift.
+enum SessionGuard {
+    static func install() {
+        let sel = NSSelectorFromString("setActive:withOptions:error:")
+        guard let method = class_getInstanceMethod(AVAudioSession.self, sel) else { return }
+        typealias SetActive = @convention(c) (AVAudioSession, Selector, Bool, UInt, UnsafeMutableRawPointer?) -> Bool
+        let original = unsafeBitCast(method_getImplementation(method), to: SetActive.self)
+        let block: @convention(block) (AVAudioSession, Bool, UInt, UnsafeMutableRawPointer?) -> Bool = { session, on, options, error in
+            on ? original(session, sel, on, options, error) : true
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
 }
 
-final class Spike: ObservableObject {
-    @Published var status = "starting"
-    @Published var position = -1.0
-    @Published var report = ""
-    private var timer: DispatchSourceTimer?
-    private let stateLock = NSLock()
-    private var _state = "active"
-    var state: String {
-        get { stateLock.lock(); defer { stateLock.unlock() }; return _state }
-        set { stateLock.lock(); _state = newValue; stateLock.unlock() }
-    }
-
-    init() {
-        let nc = NotificationCenter.default
-        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.state = "background"; emit("SPIKE_STATE background")
-        }
-        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.state = "active"; emit("SPIKE_STATE foreground")
-        }
-        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
-            emit("SPIKE_INTERRUPTION \(n.userInfo ?? [:])")
-        }
-    }
-
-    private var started = false
-
-    func start() {
-        guard !started else { return }
-        started = true
-        let env = ProcessInfo.processInfo.environment
-        let url = env["SPIKE_URL"].flatMap { $0.isEmpty ? nil : $0 }
-        let ao = env["SPIKE_AO"] ?? "audiounit"
-        let volume = Int64(env["SPIKE_VOLUME"] ?? "0") ?? 0
-        let skip = env["SPIKE_SKIP_SELFTEST"] == "1"
-        // Session before mpv opens its AO (plan 2.3).
-        do {
-            let s = AVAudioSession.sharedInstance()
-            try s.setCategory(.playback, mode: .default, policy: .longFormAudio)
-            try s.setActive(true)
-            emit("SPIKE_SESSION ok category=\(s.category.rawValue)")
-        } catch {
-            emit("SPIKE_SESSION error \(error)")
-        }
-        let fixtures = Bundle.main.resourceURL!.appendingPathComponent("fixtures").path
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let work = caches.appendingPathComponent("selftest").path
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-            if !skip {
-                DispatchQueue.main.async { self.status = "self-tests running" }
-                let t0 = Date()
-                let raw = spike_selftest(fixtures, work, url)!
-                let json = String(cString: raw)
-                spike_string_free(raw)
-                try? json.write(to: docs.appendingPathComponent("selftest.json"), atomically: true, encoding: .utf8)
-                emit("SPIKE_SELFTEST \(json)")
-                emit(String(format: "SPIKE_SELFTEST_DONE seconds=%.2f", Date().timeIntervalSince(t0)))
-                DispatchQueue.main.async { self.report = json }
-            }
-            let src = url ?? (fixtures + "/a.wav")
-            let ok = spike_live_start(src, ao, caches.appendingPathComponent("live").path, volume)
-            emit("SPIKE_LIVE_START ok=\(ok) ao=\(ao) volume=\(volume) src=\(url == nil ? "a.wav (loop)" : "url")")
-            DispatchQueue.main.async { self.status = ok ? "live (\(ao))" : "live start failed" }
-            self.tick()
-        }
-    }
-
-    private func tick() {
-        let t = DispatchSource.makeTimerSource(queue: .global())
-        t.schedule(deadline: .now() + 1, repeating: 1)
-        t.setEventHandler { [weak self] in
-            guard let self else { return }
-            let pos = spike_live_position()
-            let raw = spike_live_ao()!
-            let ao = String(cString: raw)
-            spike_string_free(raw)
-            emit(String(format: "SPIKE_POS wall=%.1f pos=%.3f state=%@ ao=%@",
-                        Date().timeIntervalSince1970, pos, self.state, ao))
-            DispatchQueue.main.async { self.position = pos }
-        }
-        t.resume()
-        timer = t
-    }
+/// No mpv: does switching the session off stop a sound that this app plays?
+func plainCheck() {
+    let engine = AVAudioEngine()
+    var frames = 0
+    let fmt = engine.outputNode.inputFormat(forBus: 0)
+    let node = AVAudioSourceNode { _, _, n, _ in frames += Int(n); return noErr }
+    engine.attach(node); engine.connect(node, to: engine.mainMixerNode, format: fmt)
+    do { try engine.start() } catch { emit("FADE_PLAIN engine: \(error)"); return }
+    Thread.sleep(forTimeInterval: 1)
+    let a = frames; Thread.sleep(forTimeInterval: 1); let b = frames
+    var err = "none"
+    do { try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) } catch { err = "\((error as NSError).code)" }
+    Thread.sleep(forTimeInterval: 0.5)
+    let c = frames; Thread.sleep(forTimeInterval: 1); let d = frames
+    emit("FADE_PLAIN rate=\(fmt.sampleRate) frames/s before=\(b - a) after=\(d - c) error=\(err) running=\(engine.isRunning)")
+    engine.stop()
+    try? AVAudioSession.sharedInstance().setActive(true)
 }
 
 @main
 struct SpikeAudioApp: App {
-    @StateObject private var spike = Spike()
+    @State private var started = false
     var body: some Scene {
-        WindowGroup {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Encore audio spike").font(.title2.bold())
-                Text(spike.status)
-                Text(String(format: "position %.2f s", spike.position)).monospacedDigit()
-                ScrollView { Text(spike.report).font(.caption2.monospaced()) }
-            }
-            .padding()
-            .onAppear { spike.start() }
+        WindowGroup { Text("fade").onAppear { if !started { started = true; start() } } }
+    }
+
+    func start() {
+        let env = ProcessInfo.processInfo.environment
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in emit("FADE_STATE background") }
+        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in emit("FADE_STATE foreground") }
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { n in emit("FADE_INTERRUPTION \(n.userInfo ?? [:])") }
+        nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { n in emit("FADE_ROUTE reason=\(n.userInfo?[AVAudioSessionRouteChangeReasonKey] ?? "?")") }
+        if env["FADE_GUARD"] == "1" { SessionGuard.install() }
+        emit("FADE_START guard=\(env["FADE_GUARD"] ?? "0") iOS \(UIDevice.current.systemVersion)")
+        let s = AVAudioSession.sharedInstance()
+        do {
+            try s.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            try s.setActive(true)
+            emit("FADE_SESSION ok route=\(s.currentRoute.outputs.map(\.portType.rawValue))")
+        } catch { emit("FADE_SESSION error \(error)") }
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("fade").path
+        DispatchQueue.global(qos: .userInitiated).async {
+            if env["FADE_PLAIN"] == "1" { plainCheck() }
+            spike_fade(dir)
         }
     }
 }
