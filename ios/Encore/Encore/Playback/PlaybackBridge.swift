@@ -62,8 +62,24 @@ final class PlaybackBridge {
 
     // MARK: session
 
+    /// mpv closes an audio output with `setActive(false)` on the one session the whole app shares
+    /// (`uninit` in its ao_audiounit.m), and iOS then stops every sound of the app. A crossfade has
+    /// two outputs: when mpv closed the old song's at the end of the fade, the new song stopped too.
+    /// The app never switches its session off itself, so these calls are dropped.
+    private static let keepSessionActive: Void = {
+        let sel = NSSelectorFromString("setActive:withOptions:error:")
+        guard let method = class_getInstanceMethod(AVAudioSession.self, sel) else { return }
+        typealias SetActive = @convention(c) (AVAudioSession, Selector, Bool, UInt, UnsafeMutableRawPointer?) -> Bool
+        let original = unsafeBitCast(method_getImplementation(method), to: SetActive.self)
+        let block: @convention(block) (AVAudioSession, Bool, UInt, UnsafeMutableRawPointer?) -> Bool = { session, active, options, error in
+            active ? original(session, sel, active, options, error) : true
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }()
+
     /// Before the core starts (mpv opens its AudioUnit on the first file, under this session).
     static func configureSession() {
+        _ = keepSessionActive
         let s = AVAudioSession.sharedInstance()
         do {
             try s.setCategory(.playback, mode: .default, policy: .longFormAudio)
