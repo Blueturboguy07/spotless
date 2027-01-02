@@ -1632,7 +1632,7 @@ impl AppState {
         let continuation = continuation.filter(|_| !is_mix(source_id.as_deref()));
         let position = self.current_position();
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let (epoch, same_context) = {
+        let (epoch, shuffled) = {
             let mut q = self.queue.lock().await;
             // Explicitly requested by a page Shuffle button, or still on from before. A song picked
             // in the playlist that is already playing shuffled is still that playlist: shuffle
@@ -1666,7 +1666,7 @@ impl AppState {
             q.hydrating = None; // a `play_song` radio still in flight is for a queue that's gone
             let whole = self.shuffle_whole_queue();
             arrange_new_context(&mut q, keep_shuffled, whole, carried);
-            (q.epoch, same_context && keep_shuffled)
+            (q.epoch, keep_shuffled)
         };
         // start_current emits now-playing + queue + persists; prime the gapless lookahead after.
         if self.start_current(gen).await {
@@ -1676,8 +1676,8 @@ impl AppState {
             let me = self.clone();
             tokio::spawn(async move { me.fill_playlist(epoch, gen, token, Fill::Playing).await });
         }
-        // The same playlist again under Smart Shuffle: the new queue has no suggestions in it yet.
-        if same_context {
+        // Its playlist again under Smart Shuffle: the new queue has no suggestions in it yet.
+        if shuffled {
             crate::smart::smartshuffle::refill(self);
         }
     }
@@ -4007,7 +4007,7 @@ impl AppState {
         let added = {
             let mut q = self.queue.lock().await;
             let existing: HashSet<String> = q.items.iter().map(|i| i.video_id.clone()).collect();
-            merge_radio(&mut q.items, rows, existing, usize::MAX)
+            append_radio(&mut q, rows, existing, usize::MAX)
         };
         if added > 0 {
             tracing::info!(added, "podcast up next extended the queue");
