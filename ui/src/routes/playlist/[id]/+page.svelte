@@ -48,6 +48,7 @@
 		removeSuggestion,
 		smartShuffle,
 		cycleShuffle,
+		pageShuffle,
 		nextMode,
 		shuffleLabel as smartShuffleLabel,
 		shuffleMode,
@@ -96,7 +97,6 @@
 	let sentinel = $state<HTMLElement>();
 	let editOpen = $state(false);
 	let findOpen = $state(false);
-	let pendingShuffle = $state(false);
 	/** Smart Shuffle picked before playing (smart2): applied once the queue starts. */
 	let pendingSmart = $state(false);
 	let recVersion = $state(0);
@@ -309,7 +309,7 @@
 			query = '';
 			findOpen = false;
 			editOpen = false;
-			pendingShuffle = false;
+			shuffle.disarm();
 			pendingSmart = false;
 			chipLabel = null;
 			selected.clear();
@@ -401,9 +401,10 @@
 		!!id && actions.playback.queue.sourceId === id && (!isLiked || likedTags.playing === chipLabel)
 	);
 	const playing = $derived(isThis && !actions.playback.paused);
-	const shuffleOn = $derived(isThis ? !!actions.playback.queue.shuffle : pendingShuffle);
+	const shuffle = pageShuffle(() => isThis);
+	const shuffleOn = $derived(shuffle.on);
 	const sMode = $derived(
-		isThis ? shuffleMode(shuffleOn, id) : pendingSmart ? 'smart' : pendingShuffle ? 'shuffle' : 'off'
+		isThis || !shuffleOn ? shuffleMode(shuffleOn, id) : pendingSmart ? 'smart' : 'shuffle'
 	);
 
 	// stream: wave2. Smart Shuffle's suggestions sit inside the track list, one after every
@@ -448,7 +449,7 @@
 		const more =
 			sort || activeChip || query.trim() || enhancedList.length ? undefined : pl?.continuation;
 		// Armed before playing; once this playlist plays, the core keeps the mode it is in.
-		const smart = !isThis && pendingSmart;
+		const smart = !isThis && sMode === 'smart';
 		const started = actions.playTracks(list, start, ctx, shuffleOn || undefined, more);
 		if (smart) void Promise.resolve(started).then(() => api.smartShuffleSet(true)).catch(() => {});
 	}
@@ -459,7 +460,7 @@
 			return;
 		}
 		const next = nextMode(sMode, smartEligible(id));
-		pendingShuffle = next !== 'off';
+		shuffle.set(next !== 'off');
 		pendingSmart = next === 'smart';
 	}
 

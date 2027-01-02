@@ -215,12 +215,27 @@ describe('Shuffle', () => {
 		assert.deepEqual(ahead(q), NAMES.slice(3));
 	});
 
-	it('another playlist opened while one plays shuffled still starts in order (as before)', async () => {
+	it('another playlist opened while one plays shuffled is shuffled too, until shuffle is turned off', async () => {
 		await reset();
 		await dblRow('Song 02');
 		await inv('toggle_shuffle');
 		await go(`/playlist/${other}`);
 		const q = await dblRow('Song 03');
+		assert.equal(q.shuffle, true);
+		same(ahead(q), ['Song 01', 'Song 02', 'Song 04'], 'the other three songs are up next');
+		await inv('toggle_shuffle');
+		await go(`/playlist/${id}`);
+		assert.equal((await dblRow('Song 03')).shuffle, false);
+	});
+
+	it('"Keep shuffle on across queues" off: another playlist starts in order', async () => {
+		await reset();
+		await inv('set_setting', { key: 'sticky_shuffle', value: 'false' });
+		await dblRow('Song 02');
+		await inv('toggle_shuffle');
+		await go(`/playlist/${other}`);
+		const q = await dblRow('Song 03');
+		await inv('set_setting', { key: 'sticky_shuffle', value: 'true' });
 		assert.equal(q.shuffle, false);
 		assert.deepEqual(ahead(q), NAMES.slice(3, 4));
 	});

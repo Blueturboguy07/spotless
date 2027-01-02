@@ -101,16 +101,16 @@ fn a_song_picked_in_a_shuffled_list_keeps_the_rest_shuffled() {
         assert!(shuffled, "mix: shuffle went off after a pick, the next song is the next in list order");
         assert_ne!(next[..10], in_order(6, 16)[..10], "mix: the rest plays in list order");
 
-        // 3. Shuffle on for one list, then a pick in ANOTHER list. Off by default (issue #117:
-        //    a new list plays in order); "Keep shuffle on across queues" (sticky_shuffle) keeps
-        //    it on. Android had no switch for it.
+        // 3. Shuffle on for one list, then a pick in ANOTHER list. It stays on; with "Keep shuffle
+        //    on across queues" (sticky_shuffle) off, a new list plays in order (issue #117).
+        st.db.set_setting("sticky_shuffle", "false");
         let other = (Some("PLother".to_owned()), Some("Other".to_owned()));
         st.play_tracks(items.clone(), None, pl.0.clone(), pl.1.clone(), true, None).await;
         st.play_tracks(items.clone(), Some(5), other.0.clone(), other.1.clone(), false, None).await;
         let (shuffled, _, next) = queue(&st).await;
         eprintln!("other list, sticky off: shuffle={shuffled} next={:?}", &next[..3]);
         assert!(!shuffled, "sticky off: a new list plays in order");
-        st.db.set_setting("sticky_shuffle", "true");
+        st.db.delete_setting("sticky_shuffle");
         st.play_tracks(items.clone(), None, pl.0.clone(), pl.1.clone(), true, None).await;
         st.play_tracks(items.clone(), Some(5), other.0.clone(), other.1.clone(), false, None).await;
         let (shuffled, now, next) = queue(&st).await;

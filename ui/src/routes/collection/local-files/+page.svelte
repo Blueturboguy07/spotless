@@ -26,7 +26,7 @@
 	import FolderMinusIcon from 'phosphor-svelte/lib/FolderMinusIcon';
 	import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
 	import type { MenuEntry } from '$lib/kit/menus';
-	import { addLocalFolder, local, openPlayer, playback, removeLocalFolder, scanLocal } from '$lib/player.svelte';
+	import { addLocalFolder, local, openPlayer, playback, prefs, removeLocalFolder, scanLocal } from '$lib/player.svelte';
 	import { indexSongs, match } from '$lib/localsearch';
 
 	const NAME = 'Local Files';
@@ -53,7 +53,7 @@
 	// One queue named "Local Files", no sourceId: there is no YouTube radio to continue it with.
 	const ours = $derived(!!playback.now && playback.queue.sourceName === NAME && !playback.queue.sourceId);
 	const playing = $derived(ours && !playback.paused);
-	const shuffleOn = $derived(ours && !!playback.queue.shuffle);
+	const shuffleOn = $derived((ours || prefs.stickyShuffle) && !!playback.queue.shuffle);
 
 	function playList(list: SongItem[], start: number | null, shuffle = false) {
 		if (!list.length) return;
@@ -62,10 +62,10 @@
 	}
 	function play() {
 		if (ours) return api.togglePause();
-		playList(songs, 0);
+		playList(songs, shuffleOn ? null : 0);
 	}
 	function shuffle() {
-		if (ours) return api.toggleShuffle();
+		if (ours || shuffleOn) return api.toggleShuffle();
 		playList(songs, null, true);
 	}
 
