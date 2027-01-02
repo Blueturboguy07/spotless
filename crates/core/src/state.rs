@@ -1854,7 +1854,7 @@ impl AppState {
     /// everything after them becomes the radio. Manual "add to queue" items are carried rather
     /// than destroyed (same rule as a context switch in `play_tracks`) — Metrolist silently drops
     /// them, which on a desktop app is just losing the user's work.
-    async fn splice_radio(
+    pub(crate) async fn splice_radio(
         self: &std::sync::Arc<Self>,
         items: Vec<SongItem>,
         seed: String,

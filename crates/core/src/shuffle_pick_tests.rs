@@ -120,3 +120,119 @@ fn a_song_picked_in_a_shuffled_list_keeps_the_rest_shuffled() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+type St = Arc<crate::state::AppState>;
+
+/// A new run of the app on the data in `dir`.
+fn open(dir: &std::path::Path) -> Option<St> {
+    std::fs::create_dir_all(dir).unwrap();
+    let db = crate::boot::open_db(dir).unwrap();
+    let st = crate::boot::assemble(Arc::new(Quiet(dir.to_owned())), db, None, None).ok()?.state;
+    let _ = st.player.set_volume(0);
+    Some(st)
+}
+
+/// Play the list `id` from `start`. Like a row or a Play button: it doesn't ask for shuffle.
+async fn play(st: &St, items: &[SongItem], start: Option<usize>, id: &str) {
+    let id = Some(id.to_owned());
+    st.play_tracks(items.to_vec(), start, id.clone(), id, false, None).await;
+}
+
+/// The shuffle button, pressed until it shows `on`.
+async fn press(st: &St, on: bool) {
+    if queue(st).await.0 != on {
+        st.toggle_shuffle().await;
+    }
+}
+
+/// Song 5 of the list `id` is picked. Is the rest shuffled (`on`) or in order, and the button right?
+async fn pick(st: &St, items: &[SongItem], id: &str, on: bool) -> bool {
+    play(st, items, Some(5), id).await;
+    let (shuffled, now, next) = queue(st).await;
+    shuffled == on && now == "song 5" && (next[..10] != in_order(6, 16)[..]) == on
+}
+
+/// Shuffle is as the person left it: on until they turn it off, off until they turn it on. Another
+/// list, a single song, a radio, an episode, an empty queue or a restart doesn't change it. Every
+/// case runs before the test fails, so one run names all that are wrong.
+#[test]
+fn shuffle_stays_as_the_person_left_it() {
+    let dir = std::env::temp_dir().join(format!("encore-shufflestays-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let Some(mut st) = open(&dir) else {
+        eprintln!("no libmpv here; skipping");
+        return;
+    };
+    let items = songs(&dir, 16);
+    let episodes: Vec<SongItem> =
+        items.iter().map(|i| SongItem { is_episode: true, ..i.clone() }).collect();
+
+    let mut wrong: Vec<String> = Vec::new();
+    let mut check = |on: bool, what: &str, ok: bool| {
+        let what = format!("shuffle {}, {what}", if on { "on" } else { "off" });
+        eprintln!("{what}: {}", if ok { "ok" } else { "WRONG" });
+        if !ok {
+            wrong.push(what);
+        }
+    };
+    crate::rt::handle().block_on(async {
+        for on in [true, false] {
+            // Every case starts from the press, on a playlist that plays.
+            play(&st, &items, Some(0), "PLfirst").await;
+            press(&st, on).await;
+            check(on, "a song in another playlist", pick(&st, &items, "PLother", on).await);
+
+            press(&st, on).await;
+            play(&st, &items, None, "OLAK5uy_album").await;
+            let (shuffled, _, next) = queue(&st).await;
+            check(on, "Play on an album", shuffled == on && (next != in_order(1, 16)) == on);
+
+            press(&st, on).await;
+            st.play_song(items[3].clone()).await;
+            check(on, "a single song", queue(&st).await.0 == on);
+            check(on, "a playlist after the song", pick(&st, &items, "PLother", on).await);
+
+            // `start_radio` without its network: a new queue, or a radio behind the playing song.
+            press(&st, on).await;
+            check(on, "a radio", pick(&st, &items, "RDAMVMseed", on).await);
+            play(&st, &items[..1], Some(0), "PLfirst").await;
+            press(&st, on).await;
+            st.splice_radio(items.clone(), "RDAMVMseed".into(), Some("Radio".into())).await;
+            let (shuffled, _, next) = queue(&st).await;
+            check(on, "a radio on this song", shuffled == on && (next != in_order(1, 16)) == on);
+            check(on, "a playlist after the radio", pick(&st, &items, "PLother", on).await);
+
+            press(&st, on).await;
+            play(&st, &episodes, Some(5), "podcast").await;
+            check(on, "episodes play in order", queue(&st).await.2 == in_order(6, 16));
+            check(on, "a playlist after the episode", pick(&st, &items, "PLother", on).await);
+
+            press(&st, on).await;
+            st = open(&dir).unwrap();
+            st.restore_queue().await;
+            check(on, "a restart", queue(&st).await.0 == on);
+            check(on, "a playlist after the restart", pick(&st, &items, "PLother", on).await);
+
+            press(&st, on).await;
+            play(&st, &episodes, Some(5), "podcast").await;
+            st = open(&dir).unwrap();
+            st.restore_queue().await;
+            check(on, "a restart on an episode", pick(&st, &items, "PLother", on).await);
+        }
+
+        // Turned off on a single song: the playlist that Previous brings back is off too.
+        play(&st, &items, Some(0), "PLfirst").await;
+        press(&st, true).await;
+        st.play_song(items[3].clone()).await;
+        press(&st, false).await;
+        st.restore_prev_context().await;
+        check(false, "back to the playlist before", !queue(&st).await.0);
+
+        // A press with nothing in the queue counts for the first list that plays.
+        let st = open(&dir.join("empty")).unwrap();
+        st.toggle_shuffle().await;
+        check(true, "pressed on an empty queue", pick(&st, &items, "PLfirst", true).await);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "shuffle did not stay as it was left:\n{}", wrong.join("\n"));
+}
