@@ -403,8 +403,9 @@
 	const playing = $derived(isThis && !actions.playback.paused);
 	const shuffle = pageShuffle(() => isThis);
 	const shuffleOn = $derived(shuffle.on);
+	// Smart Shuffle left on here comes back with the playlist: another list in between doesn't end it.
 	const sMode = $derived(
-		isThis || !shuffleOn ? shuffleMode(shuffleOn, id) : pendingSmart ? 'smart' : 'shuffle'
+		!isThis && shuffleOn && pendingSmart ? 'smart' : shuffleMode(shuffleOn, id)
 	);
 
 	// stream: wave2. Smart Shuffle's suggestions sit inside the track list, one after every
