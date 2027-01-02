@@ -319,7 +319,8 @@ fn identity_snapshot(identity: &AccountIdentity, selected: bool) -> serde_json::
 struct QueueState {
     items: Vec<SongItem>,
     current: usize,
-    /// Pre-shuffle order snapshot. `Some(..)` ⇔ shuffle is ON; restored on shuffle-off.
+    /// Pre-shuffle order snapshot. `Some(..)` ⇔ this queue is shuffled (`AppState::shuffle_on` is
+    /// the button); restored on shuffle-off.
     shuffle_orig: Option<Vec<SongItem>>,
     repeat: RepeatMode,
     /// Radio playlist id for autoplay continuation: `RDAMPL<plId>` when the queue came from a
